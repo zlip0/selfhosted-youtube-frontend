@@ -106,12 +106,6 @@ generated artifacts such as:
 
 These are covered by `.gitignore`.
 
-## Deployment
-
-The intended deployment target is an Oracle Cloud Always Free Ampere A1 VM running a JRE 21.
-Build locally, copy `backend/target/summit.jar` to the VM, and run it with the provided
-`deploy/summit.service` systemd unit. See `AGENTS.md` for the full deployment checklist.
-
 ## Known limitations
 
 - Playlist item pagination beyond page 1 may fail due to recurring upstream YouTube/NewPipe
