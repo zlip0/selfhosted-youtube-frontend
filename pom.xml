@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+        Build aggregator (AGENTS.md Q14: single repo, frontend/ + backend/).
+        Run `./mvnw package` (or `mvn package`) from the repo root to build everything:
+        the frontend is built by the backend module's frontend-maven-plugin and bundled
+        into backend/target/summit.jar.
+    -->
+    <groupId>dev.summit</groupId>
+    <artifactId>summit-root</artifactId>
+    <version>0.1.0</version>
+    <packaging>pom</packaging>
+    <name>Summit (aggregator)</name>
+
+    <modules>
+        <module>backend</module>
+    </modules>
+</project>

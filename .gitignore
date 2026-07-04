@@ -1,0 +1,49 @@
+# Summit: commit source/configuration, not generated artifacts.
+
+# --- Java / Maven build output ---
+/target/
+/backend/target/
+*.class
+*.jar
+
+# Maven wrapper runtime download (wrapper scripts/properties stay committed)
+/.mvn/wrapper/maven-wrapper.jar
+
+# --- Frontend / Node / Vite build output ---
+/frontend/node/
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+/frontend/.cache/
+
+# npm/yarn/pnpm logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- Runtime logs / local scratch files ---
+*.log
+*.pid
+*.tmp
+*.temp
+/hs_err_pid*
+/replay_pid*
+/nul
+
+# --- Local environment / secrets ---
+.env
+.env.*
+!.env.example
+
+# --- IDE/editor files ---
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+
+# --- OS files ---
+.DS_Store
+Thumbs.db
+desktop.ini

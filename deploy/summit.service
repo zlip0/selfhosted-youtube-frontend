@@ -1,0 +1,28 @@
+[Unit]
+Description=Summit — a self-hosted YouTube front (NewPipe Extractor + Javalin)
+After=network.target
+
+[Service]
+Type=simple
+User=summit
+WorkingDirectory=/opt/summit
+ExecStart=/usr/bin/java -Xms512m -Xmx512m -jar /opt/summit/summit.jar
+
+# All tunables are env-overridable without a rebuild (AGENTS.md "Configuration").
+Environment=SUMMIT_PORT=8080
+Environment=SUMMIT_BIND=0.0.0.0
+Environment=SUMMIT_LOCALIZATION=en-US
+Environment=SUMMIT_CONTENT_COUNTRY=US
+Environment=SUMMIT_CACHE_MAX_ENTRIES=5000
+Environment=SUMMIT_REQUEST_TIMEOUT_MS=15000
+# Environment=SUMMIT_USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target
