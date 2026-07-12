@@ -223,7 +223,8 @@ All overridable on the VM without a rebuild. Defaults in `Config.java`.
 | `SUMMIT_CACHE_MAX_ENTRIES` | `5000` | Per-type Caffeine bound |
 | `SUMMIT_REQUEST_TIMEOUT_MS` | `15000` | Downloader + media-proxy upstream HTTP timeout |
 | `SUMMIT_PROXY_ENABLED` | `true` | Media proxy kill-switch. `false` → `/api/v1/proxy/media` returns 503 `proxy_disabled`; the frontend falls back to progressive. Lets a video-IP ban be survived without a rebuild. |
-| `SUMMIT_PROXY_MAX_CONCURRENT` | `4` | Semaphore bound on concurrent media-proxy upstream fetches, so hls.js pre-fetch bursts don't make the VM's outbound pattern look like a scraper. Virtual threads park cheaply when queued. |
+| `SUMMIT_PROXY_MAX_CONCURRENT` | `8` | Semaphore bound on concurrent media-proxy upstream fetches, so hls.js pre-fetch bursts don't make the VM's outbound pattern look like a scraper. Virtual threads park cheaply when queued. 8 (was 4) lets a single viewer's pre-fetch burst (several segment fetches in flight) through without head-of-line blocking; the semaphore is released once the body is handed to Jetty for async streaming, so it primarily bounds upstream header fetches. |
+| `SUMMIT_PROXY_TIMEOUT_MS` | `30000` | Per-fetch upstream timeout for the media proxy (manifests + segments), separate from `SUMMIT_REQUEST_TIMEOUT_MS` (the extractor timeout). A ~4MB 1080p segment on a momentarily throttled free-tier A1 can take longer than 15s to relay; killing it mid-transfer forces hls.js into network-error recovery — the "stall then resume" pattern. |
 | `SUMMIT_PROXY_CAPTION_LANG` | `en` | Subtitle-language filter. The proxy drops HLS `#EXT-X-MEDIA TYPE=SUBTITLES` renditions whose `LANGUAGE` doesn't start with this code, so the captions menu shows just that language + Off (and strips the dangling `SUBTITLES=` group ref from stream-inf when zero survive). Blank = keep all languages. |
 
 ## 7. Repository structure

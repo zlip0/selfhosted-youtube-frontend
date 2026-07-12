@@ -24,6 +24,12 @@ public final class Config {
     // rebuild (set SUMMIT_PROXY_ENABLED=false and the frontend falls back to progressive).
     public final boolean proxyEnabled;
     public final int proxyMaxConcurrent;
+    /** Upstream fetch timeout for the media proxy (per manifest/sub-playlist/segment).
+     *  Separate from {@link #requestTimeoutMs} (the extractor timeout): a ~4MB 1080p segment on
+     *  a momentarily throttled free-tier A1 can take longer than 15s to relay, and killing it
+     *  mid-transfer forces hls.js into network-error recovery (the "stall then resume" pattern).
+     *  Default 30s. */
+    public final int proxyTimeoutMs;
     /** Subtitle/Caption language filter for the media proxy. HLS masters carry dozens of
      *  #EXT-X-MEDIA TYPE=SUBTITLES renditions (one per language); the proxy drops any whose
      *  LANGUAGE doesn't start with this code so the captions menu shows just that language +
@@ -40,7 +46,12 @@ public final class Config {
         this.cacheMaxEntries = parseLong("SUMMIT_CACHE_MAX_ENTRIES", 5000);
         this.requestTimeoutMs = parseInt("SUMMIT_REQUEST_TIMEOUT_MS", 15000);
         this.proxyEnabled = parseBoolean("SUMMIT_PROXY_ENABLED", true);
-        this.proxyMaxConcurrent = parseInt("SUMMIT_PROXY_MAX_CONCURRENT", 4);
+        // 8 lets a single viewer's hls.js pre-fetch burst (several segment fetches in flight)
+        // without head-of-line blocking, while keeping the VM's outbound concurrency bounded
+        // enough not to look like a scraper. The semaphore is released once the body is handed
+        // to Jetty for async streaming, so it primarily bounds upstream header fetches.
+        this.proxyMaxConcurrent = parseInt("SUMMIT_PROXY_MAX_CONCURRENT", 8);
+        this.proxyTimeoutMs = parseInt("SUMMIT_PROXY_TIMEOUT_MS", 30000);
         this.proxyCaptionLang = System.getenv().getOrDefault("SUMMIT_PROXY_CAPTION_LANG", "en");
     }
 

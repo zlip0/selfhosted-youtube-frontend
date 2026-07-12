@@ -70,7 +70,10 @@ public final class MediaProxy {
 
     private final HttpClient client;
     private final String userAgent;
-    private final int timeoutMs;
+    /** Per-fetch upstream timeout for manifests + segments. Distinct from the extractor's
+     *  SUMMIT_REQUEST_TIMEOUT_MS: segments are large and a 15s cap causes mid-transfer kills
+     *  that hls.js surfaces as stalls. See {@link Config#proxyTimeoutMs}. */
+    private final int proxyTimeoutMs;
     private final boolean enabled;
     private final Semaphore concurrency;
     private final Cache<String, String> playlistCache;
@@ -80,7 +83,7 @@ public final class MediaProxy {
 
     public MediaProxy(Config config, Cache<String, String> playlistCache) {
         this.userAgent = config.userAgent;
-        this.timeoutMs = config.requestTimeoutMs;
+        this.proxyTimeoutMs = config.proxyTimeoutMs;
         this.enabled = config.proxyEnabled;
         this.concurrency = new Semaphore(config.proxyMaxConcurrent, true);
         this.playlistCache = playlistCache;
@@ -199,7 +202,7 @@ public final class MediaProxy {
             throws IOException, InterruptedException {
         HttpRequest.Builder b = HttpRequest.newBuilder()
                 .uri(uri)
-                .timeout(Duration.ofMillis(timeoutMs))
+                .timeout(Duration.ofMillis(proxyTimeoutMs))
                 .header("User-Agent", userAgent)
                 .GET();
         if (rangeHeader != null && !rangeHeader.isBlank()) b.header("Range", rangeHeader);

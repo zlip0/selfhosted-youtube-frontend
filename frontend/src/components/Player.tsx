@@ -23,6 +23,10 @@
 // at runtime — which would leak every watch session to a third party. We instead bundle hls.js
 // as an npm dep and inject the constructor via `provider.library` on the `provider-change`
 // event, which fires before the provider's setup() consumes the library. No runtime CDN fetch.
+// In the same listener we also set `provider.config` — the hls.js tuning object (buffer sizes,
+// retry budgets, capLevelToPlayerSize) — so hls.js runs with buffer headroom sized for the
+// VM-proxied egress path rather than its direct-CDN defaults. See loader thresholds in
+// MediaProxy (SUMMIT_PROXY_TIMEOUT_MS, SUMMIT_PROXY_MAX_CONCURRENT).
 import { useEffect, useRef } from 'preact/hooks';
 import Hls from 'hls.js';
 
@@ -55,10 +59,35 @@ export function Player({ src, title, poster, type, aspectRatio }: PlayerProps) {
     const el = ref.current;
     if (!el) return;
     const onProviderChange = (e: Event) => {
-      const provider = (e as CustomEvent).detail as { type?: string; library?: unknown } | null;
+      const provider = (e as CustomEvent).detail as
+        | { type?: string; library?: unknown; config?: unknown } | null;
       if (provider?.type === 'hls') {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (provider as any).library = Hls;
+        // Vidstack's HLSProvider exposes a `config` setter that becomes the hls.js config
+        // object: `new Hls({ lowLatencyMode, backBufferLength, ...defaults, ...config })`
+        // (see vidstack providers/hls/hls.js setup()). The defaults (maxBufferLength 30s,
+        // maxMaxBufferLength 60s, maxBufferSize 60MB) are tuned for direct CDN playback; over a
+        // single-viewer VM-proxied path the egress is bursty, so a 30s forward buffer gets eaten
+        // during a slow segment and the player stalls to rebuffer. Widen the buffers and give the
+        // frag loader more retry headroom against the proxy's occasional 502s. capLevelToPlayerSize
+        // avoids auto-picking 1080p+ when the <video> element isn't that tall — a free egress win
+        // for a personal front end. enableWorker keeps ABR/decode off the main thread.
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (provider as any).config = {
+          lowLatencyMode: false,        // this is VOD, not low-latency live
+          backBufferLength: 60,         // keep 60s behind the playhead for cheap seeks
+          maxBufferLength: 60,          // target forward buffer (default 30)
+          maxMaxBufferLength: 180,      // hard cap on forward buffer (default 60)
+          maxBufferSize: 120 * 1000 * 1000, // 120MB byte cap (default 60MB)
+          maxBufferHole: 0.5,
+          capLevelToPlayerSize: true,   // don't auto-select a level taller than the element
+          enableWorker: true,           // demux/ABR off the main thread
+          fragLoadingMaxRetry: 8,       // tolerate proxy 502s / transient upstream stalls
+          fragLoadingRetryDelay: 500,
+          manifestLoadingMaxRetry: 4,
+          levelLoadingMaxRetry: 4,
+        };
       }
     };
     el.addEventListener('provider-change', onProviderChange);
