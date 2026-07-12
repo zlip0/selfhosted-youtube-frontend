@@ -234,6 +234,14 @@ input { font: inherit; }
 media-player { --media-focus-ring-color: var(--ice); }
 media-player[data-view-type='video'] { width: 100%; height: 100%; }
 
+/* Hide the community-skin settings (⚙) menu's audio sub-menu. The proxy filters YouTube HLS
+   audio renditions to the original-language track when present, so the picker adds UI noise
+   with no user value. The skin renders light DOM (no shadow root), so an outer :has() rule can
+   target the inner <media-menu> whose direct child is <media-audio-menu-button>. :has() is
+   supported in all current Chromium/Safari/Firefox — Summit already targets modern browsers
+   (Vidstack requires Custom Elements v1). */
+media-community-skin media-menu:has(> media-audio-menu-button) { display: none; }
+
 /* ============================================================
    Home / hero landing (no query). Animated, dark-first, on-theme.
    ============================================================ */

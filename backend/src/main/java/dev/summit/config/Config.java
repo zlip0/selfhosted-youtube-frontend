@@ -18,6 +18,17 @@ public final class Config {
     public final String userAgent;
     public final long cacheMaxEntries;
     public final int requestTimeoutMs;
+    // Media proxy (see AGENTS.md "Media proxy"). The proxy relays YouTube's HLS manifests +
+    // segments through the VM so the browser can play 1080p+ via hls.js without CORS, at the
+    // cost of VM egress. Gated by a kill-switch so a video-IP ban can be survived without a
+    // rebuild (set SUMMIT_PROXY_ENABLED=false and the frontend falls back to progressive).
+    public final boolean proxyEnabled;
+    public final int proxyMaxConcurrent;
+    /** Subtitle/Caption language filter for the media proxy. HLS masters carry dozens of
+     *  #EXT-X-MEDIA TYPE=SUBTITLES renditions (one per language); the proxy drops any whose
+     *  LANGUAGE doesn't start with this code so the captions menu shows just that language +
+     *  Off. Blank = keep all. */
+    public final String proxyCaptionLang;
 
     public Config() {
         this.port = parseInt("SUMMIT_PORT", 8080);
@@ -28,6 +39,9 @@ public final class Config {
                 + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
         this.cacheMaxEntries = parseLong("SUMMIT_CACHE_MAX_ENTRIES", 5000);
         this.requestTimeoutMs = parseInt("SUMMIT_REQUEST_TIMEOUT_MS", 15000);
+        this.proxyEnabled = parseBoolean("SUMMIT_PROXY_ENABLED", true);
+        this.proxyMaxConcurrent = parseInt("SUMMIT_PROXY_MAX_CONCURRENT", 4);
+        this.proxyCaptionLang = System.getenv().getOrDefault("SUMMIT_PROXY_CAPTION_LANG", "en");
     }
 
     private static int parseInt(String name, int fallback) {
@@ -40,6 +54,12 @@ public final class Config {
         String v = System.getenv(name);
         if (v == null || v.isBlank()) return fallback;
         try { return Long.parseLong(v.trim()); } catch (NumberFormatException e) { return fallback; }
+    }
+
+    private static boolean parseBoolean(String name, boolean fallback) {
+        String v = System.getenv(name);
+        if (v == null || v.isBlank()) return fallback;
+        return v.trim().equalsIgnoreCase("true") || v.trim().equals("1");
     }
 
     /** "en-US" -> Localization("en","US"); "en" -> Localization("en") with no country. */

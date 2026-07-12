@@ -4,6 +4,7 @@ import dev.summit.api.ApiRouter;
 import dev.summit.cache.ResponseCache;
 import dev.summit.config.Config;
 import dev.summit.extractor.ExtractorService;
+import dev.summit.extractor.MediaProxy;
 import dev.summit.extractor.SummitDownloader;
 import io.javalin.Javalin;
 
@@ -23,8 +24,9 @@ public final class Summit {
 
         ResponseCache cache = new ResponseCache(config);
         ExtractorService service = new ExtractorService(cache);
+        MediaProxy mediaProxy = new MediaProxy(config, cache.mediaPlaylist);
 
-        Javalin app = Javalin.create(cfg -> ApiRouter.configure(cfg, config, service));
+        Javalin app = Javalin.create(cfg -> ApiRouter.configure(cfg, config, service, mediaProxy));
 
         // Graceful shutdown on SIGTERM (systemd stop); Jetty's StatisticsHandler drains in-flight
         // requests. The in-memory cache needs no flush (AGENTS.md Q20).

@@ -3,6 +3,7 @@ package dev.summit.api;
 import dev.summit.config.Config;
 import dev.summit.dto.ApiError;
 import dev.summit.extractor.ExtractorService;
+import dev.summit.extractor.MediaProxy;
 import io.javalin.config.JavalinConfig;
 import io.javalin.http.staticfiles.Location;
 
@@ -17,7 +18,7 @@ public final class ApiRouter {
 
     private ApiRouter() {}
 
-    public static void configure(JavalinConfig cfg, Config appConfig, ExtractorService service) {
+    public static void configure(JavalinConfig cfg, Config appConfig, ExtractorService service, MediaProxy mediaProxy) {
         // --- server / runtime ---
         cfg.startup.showJavalinBanner = false;
         cfg.concurrency.useVirtualThreads = true;   // JDK 21; blocking extractor calls park cheaply
@@ -51,6 +52,11 @@ public final class ApiRouter {
         cfg.routes.get("/api/v1/playlist/{id}", ctx -> ctx.json(service.playlist(ctx.pathParam("id"))));
         cfg.routes.get("/api/v1/playlist/{id}/items", ctx ->
                 ctx.json(service.playlistItems(ctx.pathParam("id"), ctx.queryParam("page"))));
+
+        // --- media proxy (Q23): one content-aware endpoint relaying YouTube's HLS manifests +
+        // segments so hls.js can play 1080p+ without CORS. Gated by SUMMIT_PROXY_ENABLED inside
+        // MediaProxy (503 when disabled → frontend falls back to progressive). ---
+        cfg.routes.get("/api/v1/proxy/media", ctx -> mediaProxy.handleMedia(ctx));
 
         // --- uniform JSON error responses ---
         cfg.routes.exception(ApiException.class, (e, ctx) ->

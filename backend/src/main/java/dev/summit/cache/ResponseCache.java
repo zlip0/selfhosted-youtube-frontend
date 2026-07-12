@@ -19,6 +19,11 @@ public final class ResponseCache {
     public final Cache<String, Object> channelVideos;   // 1 h
     public final Cache<String, Object> playlist;        // 1 h  — metadata + first page
     public final Cache<String, Object> playlistItems;   // 1 h
+    /** Rewritten HLS manifests (master + sub-playlists). Text only, never segment bytes —
+     *  segment responses stream through uncached to keep memory flat (AGENTS.md Q13). TTL is
+     *  deliberately well under googlevideo's ~6h URL-expiry window so a cached entry never
+     *  points at already-expired segment URLs. Shares the {@code SUMMIT_CACHE_MAX_ENTRIES} bound. */
+    public final Cache<String, String> mediaPlaylist;   // 12 min
 
     public ResponseCache(Config config) {
         long max = config.cacheMaxEntries;
@@ -28,6 +33,10 @@ public final class ResponseCache {
         this.channelVideos = build(Duration.ofHours(1), max);
         this.playlist = build(Duration.ofHours(1), max);
         this.playlistItems = build(Duration.ofHours(1), max);
+        this.mediaPlaylist = Caffeine.newBuilder()
+                .expireAfterWrite(Duration.ofMinutes(12))
+                .maximumSize(max)
+                .build();
     }
 
     private static Cache<String, Object> build(Duration ttl, long max) {

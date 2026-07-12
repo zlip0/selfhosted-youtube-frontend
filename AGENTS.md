@@ -31,8 +31,12 @@ Do **not** add any of these. They are explicitly out of scope and repeatedly rej
 - Recommendation algorithms or personalised feeds.
 - An admin dashboard.
 - A database (no SQL, no Redis, no on-disk persistence). In-memory caches only.
-- A backend media proxy — video and thumbnail bytes flow **directly** from YouTube's CDN
-  to the browser. The VM does zero media egress. (See Q1/Q13 below.)
+- A backend media proxy for *progressive* playback is still rejected — that path flows
+  directly from YouTube's CDN to the browser with zero VM egress. **However**, adaptive
+  (HLS) playback now *does* route through a backend media proxy (see decision 1 + §10): the
+  VM egresses HLS manifest + segment bytes to unlock 1080p–4K. This is a deliberate
+  personal-use carve-out from the original "zero media egress" stance. Thumbnails remain
+  direct from `ytimg.com` (not proxied). (See Q1/Q13 below + decision 1.)
 
 If a request seems to require any of these, push back and reference this section.
 
@@ -43,18 +47,38 @@ re-litigate them without explicit user agreement. References like "Q1" map to th
 interview questions.
 
 ### Delivery & playback
-1. **Direct URL playback, no proxy.** The backend returns `googlevideo.com` stream URLs as
-   JSON; the browser's `<video>`/player hits them directly. The VM does zero video egress.
-   Accepted tradeoff: some streams may 403 depending on YouTube's mood; the user's IP is
-   exposed to Google's CDN. (Q1)
-2. **Full stream list returned; v1 uses the best progressive stream only.** The backend
-   returns progressive + DASH manifest URLs in the JSON; the v1 player auto-selects the best
-   progressive stream (highest resolution, prefer `mp4` over `webm` for browser compat). No
-   quality picker in v1 — that's a v2 concern bundled with DASH. (Q2/Q12)
+1. **Progressive direct; adaptive (HLS) via backend proxy.** The backend returns
+   `googlevideo.com` stream URLs as JSON. **Progressive (muxed, ≤720p) streams still play
+   directly** from the browser — zero VM egress on that path. **Adaptive (HLS) streams play
+   through a backend media proxy** (`/api/v1/proxy/media`, see §5): the VM fetches the m3u8
+   manifest + segments from `googlevideo.com` and relays them same-origin to the browser's
+   hls.js, which would otherwise be CORS-blocked. This unlocks 1080p/1440p/4K (NewPipe's
+   `dashMpdUrl` is empirically null for VOD as of v0.26.3; `hlsUrl` carries the full
+   resolution ladder). Tradeoff accepted: the VM now egresses video bytes (personal-use
+   scope); the user's home IP is hidden from Google (the VM's IP hits the CDN instead);
+   IP-pinning 403s are reduced because the VM both fetches and consumes. Kill-switch
+   `SUMMIT_PROXY_ENABLED=false` → 503, frontend falls back to progressive. (Q1, revised for
+   personal use; see §10.)
+2. **Full stream list returned; player prefers proxied HLS, falls back to progressive.**
+   The backend returns progressive + adaptive stream URLs + `hlsUrl`/`dashMpdUrl` in the
+   JSON. The watch page pre-flights the proxied HLS manifest; on success hls.js plays it
+   (with a quality picker — see below), on any failure it falls back to the best progressive
+   stream (highest resolution, prefer `mp4` for browser compat). **A quality picker is
+   shipped**: `media-community-skin`'s built-in quality menu lists one row per resolution
+   (144p–2160p + Auto), deduped by height in the proxy (highest-bitrate variant per height)
+   so per-codec duplicates don't clutter the menu. The proxy also filters YouTube HLS audio
+   renditions to the original-language track when YouTube marks one. (Q2/Q12, revised.)
 3. **Thumbnails direct from `ytimg.com` + `<meta name="referrer" content="no-referrer">`.**
-   Consistent with direct video URLs; zero backend code; no Referer leak. (Q13)
-4. **Player: Vidstack via web components** (`media-player` + `media-outlet` +
-   `media-community-skin`), framework-agnostic, ~30KB, themeable, DASH-ready for v2. (Q12)
+   Thumbnails are NOT proxied — they flow direct from `ytimg.com` to the browser with zero
+   backend code and no Referer leak. (Video bytes are proxied only on the adaptive HLS path
+   — see decision 1; the proxy allowlist includes `ytimg.com` but the thumbnail HTML still
+   references `ytimg.com` directly.) (Q13, revised.)
+4. **Player: Vidstack 0.6.15 via web components** (`media-player` + `media-outlet` +
+   `media-community-skin`), framework-agnostic, themeable. The HLS provider (hls.js-backed,
+   shipped in 0.6.15) plays the proxied manifest; `media-community-skin`'s built-in quality
+   menu reflects the HLS levels. `hls.js` is bundled locally (not CDN-loaded) and injected
+   via `provider.library` on the `provider-change` event to avoid leaking watch sessions to
+   jsdelivr. Progressive playback uses a plain `<source>` child. (Q12, revised.)
 
 ### Backend
 5. **Javalin 7, plain Java** (not Kotlin). Thin REST wrapper, Jetty 12, Jakarta servlet.
@@ -65,8 +89,12 @@ interview questions.
    cookie jar in v1** — add a static `cookie` header only if CONSENT walls appear. (Q8)
 8. **Caffeine in-memory cache, per-type TTLs, cache DTOs only** (never extractor objects).
    Bounded at `SUMMIT_CACHE_MAX_ENTRIES` (default 5000). TTLs: search 30m, video 6h,
-   channel header 1h, channel videos 1h, playlist 1h, playlist items 1h. Does not survive
-   restart (acceptable — first hit re-warms). (Q9)
+   channel header 1h, channel videos 1h, playlist 1h, playlist items 1h, **media playlist
+   (rewritten m3u8) 12m**. The media-playlist cache stores only rewritten manifest text
+   (master + sub-playlists), never segment bytes (those stream through uncached to keep
+   memory flat under `-Xmx512m`). The 12m TTL is well under googlevideo's ~6h URL-expiry so
+   a cached entry never points at expired segment URLs. Does not survive restart
+   (acceptable — first hit re-warms). (Q9, revised.)
 9. **Error handling: retry once with backoff + a single global "last 429" cooldown (~10s)**
    to prevent dogpiling YouTube. Honor `Retry-After` where applicable. **No circuit-breaker
    library. No inbound rate limiting.** Graceful JSON error bodies `{ error, message }`.
@@ -143,7 +171,8 @@ initial implementation.
 | @preact/preset-vite | ^2.9.1 | npm | Aliases react → preact/compat |
 | preact | ^10.25.4 | npm | |
 | preact-router | ^4.1.2 | npm | History-API routing |
-| vidstack | 0.6.15 | npm | **Beta.** Web-components path only; do NOT use `@vidstack/react` (it has a React-18 peer-dep that conflicts with the Preact stack). |
+| vidstack | 0.6.15 | npm | **Beta.** Web-components path only; do NOT use `@vidstack/react` (it has a React-18 peer-dep that conflicts with the Preact stack). Stays pinned at 0.6.15 — its built-in HLS provider + community-skin quality menu cover the adaptive path; the 1.x DASH provider is not needed (NewPipe's `dashMpdUrl` is null for VOD). |
+| hls.js | 1.6.16 | npm | Bundled locally (NOT CDN-loaded). Injected into Vidstack's HLSProvider via `provider.library` on `provider-change` so no runtime fetch to jsdelivr. ~150KB added to the SPA bundle. |
 
 **NewPipe version caveat:** `v0.24.7` is broken on JitPack (points to v0.24.6) — never use
 it. `v0.26.3` is the current pinned, working release.
@@ -162,6 +191,7 @@ fields are omitted from success responses (Jackson `NON_NULL`).
 | GET | `/api/v1/channel/{id}/videos?page=<token?>` | Channel's videos tab | `ListPage` |
 | GET | `/api/v1/playlist/{id}` | Playlist metadata + first page of items | `PlaylistDetail` |
 | GET | `/api/v1/playlist/{id}/items?page=<token>` | Subsequent playlist pages | `ListPage` |
+| GET | `/api/v1/proxy/media?u=<orig>` | Media proxy: relays YouTube HLS manifests + segments same-origin (see decision 1 + §10). m3u8 responses are rewritten (internal URLs → proxy URLs, variants deduped by height); other responses stream through with `Range` passthrough. Gated by `SUMMIT_PROXY_ENABLED`. | m3u8 text or raw bytes |
 
 **Pagination:** uniform `?page=<token>`. First request omits `page`; response includes
 `nextPageToken` (null/absent when exhausted). The token is an opaque base64url string
@@ -169,7 +199,8 @@ encoding a serialised NewPipe `Page` object plus resume context (kind, id, conte
 The frontend never inspects it — just passes it back.
 
 **Error codes:** `not_found` (404), `rate_limited` (503), `bad_gateway` (502),
-`bad_request` (400), `internal` (500).
+`bad_request` (400), `internal` (500), `proxy_disabled` (503 — media proxy kill-switch is
+off; the frontend falls back to progressive).
 
 **Important contract deviation from the original design (Q16c):** the original plan had a
 separate `/api/v1/video/{id}/related?page=<token>` endpoint for paginating related videos.
@@ -190,7 +221,10 @@ All overridable on the VM without a rebuild. Defaults in `Config.java`.
 | `SUMMIT_CONTENT_COUNTRY` | `US` | NewPipe `ContentCountry` |
 | `SUMMIT_USER_AGENT` | *(recent desktop Chrome UA)* | Downloader User-Agent — the single most impactful anti-blocking lever |
 | `SUMMIT_CACHE_MAX_ENTRIES` | `5000` | Per-type Caffeine bound |
-| `SUMMIT_REQUEST_TIMEOUT_MS` | `15000` | Downloader HTTP timeout |
+| `SUMMIT_REQUEST_TIMEOUT_MS` | `15000` | Downloader + media-proxy upstream HTTP timeout |
+| `SUMMIT_PROXY_ENABLED` | `true` | Media proxy kill-switch. `false` → `/api/v1/proxy/media` returns 503 `proxy_disabled`; the frontend falls back to progressive. Lets a video-IP ban be survived without a rebuild. |
+| `SUMMIT_PROXY_MAX_CONCURRENT` | `4` | Semaphore bound on concurrent media-proxy upstream fetches, so hls.js pre-fetch bursts don't make the VM's outbound pattern look like a scraper. Virtual threads park cheaply when queued. |
+| `SUMMIT_PROXY_CAPTION_LANG` | `en` | Subtitle-language filter. The proxy drops HLS `#EXT-X-MEDIA TYPE=SUBTITLES` renditions whose `LANGUAGE` doesn't start with this code, so the captions menu shows just that language + Off (and strips the dangling `SUBTITLES=` group ref from stream-inf when zero survive). Blank = keep all languages. |
 
 ## 7. Repository structure
 
@@ -214,6 +248,7 @@ summit/
 │       ├── extractor/
 │       │   ├── SummitDownloader.java ← JDK HttpClient Downloader impl
 │       │   ├── PageTokens.java  ← opaque base64 pagination cursor codec
+│       │   ├── MediaProxy.java  ← HLS media proxy: allowlist + m3u8 rewrite + stream-through
 │       │   └── ExtractorService.java ← the core: cache + retry + DTO mapping
 │       └── dto/               ← records: ResultItem, StreamDto, VideoDetail, …
 └── frontend/
@@ -289,16 +324,26 @@ See `README.md` for the full step-by-step. Summary:
   frontend renders a graceful error on the "load more". Do **not** attempt to patch NewPipe
   internals — wait for / bump to a newer NewPipe release when one fixes it. Channel-videos
   pagination (a different extractor path) works fine.
-- **Video playback is capped to progressive (muxed) streams, usually ≤720p, often only
-  360p** in practice because YouTube increasingly serves higher resolutions only as
-  DASH (separate audio+video). When no progressive stream exists, the watch page shows a
-  friendly "no playable progressive stream" message. This is by design for v1 (Q2); 1080p+
-  via DASH is a v2 task — Vidstack is already DASH-ready, so v2 is "pass the manifest URL".
+- **Adaptive (HLS) playback up to 4K is available via the media proxy** (decision 1).
+  Progressive (muxed) streams remain capped at ≤720p (often 360p) and are the fallback when
+  the proxy is disabled (`SUMMIT_PROXY_ENABLED=false`) or unreachable. The proxy relays
+  `hlsUrl` (NewPipe's `dashMpdUrl` is empirically null for VOD as of v0.26.3).
 - **No light mode.** Dark-first only for v1 (Q18).
-- **The user's IP is exposed to Google's video/thumbnail CDNs.** By design (Q1/Q13) — the
-  VM does zero media egress. If privacy from Google is later required, a backend proxy
-  becomes necessary (rejected for v1 as "you're now a video CDN").
-- **No inbound rate limiting.** The public API can be script-hammered. Revisit if abused.
+- **The VM egresses video bytes on the adaptive (HLS) path.** A deliberate reversal of the
+  original "zero media egress" stance (Q1), accepted for personal use: a single viewer's
+  egress is bounded and Oracle's ~10TB/mo free tier absorbs it easily. The user's *home* IP
+  is now hidden from Google (the VM's IP hits the CDN instead) — a privacy *improvement*; the
+  tradeoff is the VM IP becomes more visible to Google. Thumbnails still flow direct from
+  `ytimg.com` (not proxied).
+- **No inbound rate limiting.** The public API + media proxy can be script-hammered. The
+  proxy's `googlevideo.com`/`ytimg.com` host allowlist stops SSRF but does NOT stop a stranger
+  from relaying googlevideo bytes through your VM (burning your egress). Revisit when Caddy +
+  auth are added; until then the proxy is open by design (personal use).
+- **Shared-IP ban risk (extractor + proxy share the VM IP).** If Google bans the VM IP for
+  video-scraping, it degrades search too, not just playback. Mitigation:
+  `SUMMIT_PROXY_ENABLED=false` kill-switch restores progressive-only (zero video egress)
+  instantly without a rebuild; and `MediaProxy.java` is isolated so splitting it to a second
+  VPS (separate IP) is mechanical.
 - **No cookie jar.** EU content country or EU VM egress may trigger YouTube CONSENT walls.
   If that happens, add a static `cookie` header to `SummitDownloader` (Q8).
 
@@ -326,4 +371,30 @@ See `README.md` for the full step-by-step. Summary:
 - **Bumping NewPipe:** change `<newpipe.version>` in `backend/pom.xml`. Re-verify the
   `Downloader`/`Request`/`Response`/`Page`/`StreamInfo` APIs against the new tag's source —
   they have changed across versions (thumbnails became `List<Image>`; `getRelatedStreams()`
-  → `getRelatedItems()`; etc.). Avoid `v0.24.7`.
+  → `getRelatedItems()`; etc.). Avoid `v0.24.7`. Also re-verify `getDashMpdUrl()`/`getHlsUrl()`
+  behaviour — the media proxy currently keys off `hlsUrl` (dashMpdUrl is null for VOD as of
+  v0.26.3); a version where dashMpdUrl becomes populated would reopen a DASH path.
+- **The media proxy (`MediaProxy.java`):** the `googlevideo.com`/`ytimg.com` host allowlist
+  is load-bearing for SSRF safety — never relax it without thinking through open-relay
+  implications. The m3u8 rewriter is YouTube-specific (empirically verified against the
+  observed two-level `hls_variant` → `hls_playlist` → segment shape); a YouTube manifest
+  shape change will break it and need re-verification, like any upstream change. The proxy
+  also does three pieces of manifest shaping: (a) dedups `#EXT-X-STREAM-INF` variants by height
+  (highest-bitrate per height) so the quality menu shows one row per resolution; (b) filters
+  `#EXT-X-MEDIA TYPE=AUDIO` renditions to YouTube's original-language track when its
+  `YT-EXT-XTAGS` marker contains `original`, so hls.js cannot default to a dubbed/descriptive
+  track; (c) filters `#EXT-X-MEDIA TYPE=SUBTITLES` renditions to `SUMMIT_PROXY_CAPTION_LANG`
+  (default `en`), stripping the dangling `SUBTITLES=` group ref when zero survive, so the
+  captions menu shows one language + Off. All are YouTube-specific shaping at the proxy (no
+  Vidstack internals touched). The proxy is decoupled from `ExtractorService` (pure
+  URL-rewriter) so it can be split to a second VPS by moving one class + two routes + the env
+  vars.
+- **Player settings (⚙) menu:** `media-community-skin` is a closed light-DOM component (no
+  config props), so the settings menu is customized two ways: the **audio sub-menu is hidden
+  via CSS** (`media-community-skin media-menu:has(> media-audio-menu-button) { display:none }`
+  in `styles.css` — light DOM lets an outer `:has()` reach the inner button) and the proxy
+  globally filters YouTube HLS audio renditions to the original-language track when present;
+  the **captions list is filtered to one language** at the proxy (above), so the skin's built-in
+  `media-captions-menu-items` renders just that language + Off. Quality + playback-rate menus
+  are untouched. If the skin is ever replaced or Vidstack bumped, re-verify the `:has()`
+  selector against the new markup.
